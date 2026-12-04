@@ -1,14 +1,14 @@
 module github.com/james-gibson/adhd
 
-go 1.25.0
+go 1.27.0
 
-toolchain go1.26.5
+toolchain go1.27.2
 
 require (
 	github.com/charmbracelet/bubbletea v1.3.10
 	github.com/charmbracelet/lipgloss v1.1.0
 	github.com/grandcat/zeroconf v1.0.0
-	github.com/james-gibson/isotope v0.6.0
+	github.com/james-gibson/isotope v0.7.0
 	gopkg.in/yaml.v3 v3.0.1
 )
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -304,8 +305,13 @@ func (s *Server) registrationRole() IsotopeRole {
 //     this instance proves by HMAC. Verification implies minting, so only the
 //     cluster and its alarm can check it (isotope#23).
 //   - LEZZ_CLUSTER_CERT + LEZZ_CLUSTER_KEY: the certificate a root issued for
-//     the cluster, and the private key it signs with. The receipt is ed25519 and
-//     any verifier that pins the root can check it without holding the key.
+//     the cluster, and the private key it signs with. Any verifier that pins the
+//     root can check the receipt without holding the key.
+//
+// The certificate's subject key chooses the receipt scheme: Ed25519 (classical)
+// or ML-DSA-65 (FIPS 204, quantum-safe). The algorithm is never guessed from
+// the 32-byte key, because an Ed25519 seed and an ML-DSA-65 seed are the same
+// size; the certificate is the authority on which one the key is.
 //
 // The certificate is public and the key is not, so an operator hands each one
 // from its own store; one variable carrying both would make every log line that
@@ -360,32 +366,52 @@ func clusterAttestation(endpoint string) *isotope.Attestation {
 	return &att
 }
 
-// certificateAttestation reads the two halves lezz hands over and signs an
-// ed25519 receipt for endpoint.
+// certificateAttestation reads the two halves lezz hands over and signs a
+// receipt for endpoint. The certificate's subject key selects the algorithm, so
+// the same environment carries a classical or a post-quantum cluster.
 func certificateAttestation(certRaw, keyRaw, endpoint string) (*isotope.Attestation, error) {
 	cert, err := decodeClusterCertificate(certRaw)
-	if err != nil {
-		return nil, err
-	}
-	key, err := decodeClusterKey(keyRaw)
 	if err != nil {
 		return nil, err
 	}
 	if cert.Cluster == "" {
 		return nil, errors.New("certificate names no cluster")
 	}
+	subject, err := isotope.ParseRootKey(cert.PublicKey)
+	if err != nil {
+		return nil, fmt.Errorf("certificate public_key is unusable: %w", err)
+	}
+
 	// A key that is not the certificate's pair would produce receipts the
 	// verifier rejects one round trip later. Refuse it here, where the operator
 	// can see which variable is wrong.
-	pub, err := base64.StdEncoding.DecodeString(strings.TrimSpace(cert.PublicKey))
-	if err != nil {
-		return nil, fmt.Errorf("certificate public_key is not base64: %w", err)
+	switch subject.AlgorithmName() {
+	case isotope.AlgorithmEd25519:
+		key, err := decodeEd25519ClusterKey(keyRaw)
+		if err != nil {
+			return nil, err
+		}
+		if !subject.Ed25519.Equal(key.Public()) {
+			return nil, errors.New(EnvClusterKey + " does not match the certificate's public_key")
+		}
+		att := isotope.SignReceiptEd25519(key, cert, endpoint, time.Now())
+		return &att, nil
+	case isotope.AlgorithmMLDSA65:
+		key, err := decodeMLDSAClusterKey(keyRaw)
+		if err != nil {
+			return nil, err
+		}
+		if !subject.MLDSA65.Equal(key.Public()) {
+			return nil, errors.New(EnvClusterKey + " does not match the certificate's public_key")
+		}
+		att, err := isotope.SignReceiptMLDSA65(key, cert, endpoint, time.Now())
+		if err != nil {
+			return nil, err
+		}
+		return &att, nil
+	default:
+		return nil, fmt.Errorf("certificate public_key uses unsupported algorithm %q", subject.AlgorithmName())
 	}
-	if !ed25519.PublicKey(pub).Equal(key.Public()) {
-		return nil, errors.New(EnvClusterKey + " does not match the certificate's public_key")
-	}
-	att := isotope.SignReceiptEd25519(key, cert, endpoint, time.Now())
-	return &att, nil
 }
 
 // decodeClusterCertificate accepts the certificate the way seed42 prints it (the
@@ -403,10 +429,10 @@ func decodeClusterCertificate(raw string) (isotope.Certificate, error) {
 	return cert, nil
 }
 
-// decodeClusterKey reads an ed25519 private key as base64, accepting either the
-// 64-byte private key or its 32-byte seed — the two shapes an operator's key
-// store and `seed42 init` respectively produce.
-func decodeClusterKey(raw string) (ed25519.PrivateKey, error) {
+// decodeEd25519ClusterKey reads an ed25519 private key as base64, accepting
+// either the 64-byte private key or its 32-byte seed — the two shapes an
+// operator's key store and `seed42 init` respectively produce.
+func decodeEd25519ClusterKey(raw string) (ed25519.PrivateKey, error) {
 	decoded, err := base64.StdEncoding.DecodeString(raw)
 	if err != nil {
 		return nil, fmt.Errorf("%s is not base64: %w", EnvClusterKey, err)
@@ -420,6 +446,24 @@ func decodeClusterKey(raw string) (ed25519.PrivateKey, error) {
 		return nil, fmt.Errorf("%s is %d bytes, want %d (private key) or %d (seed)",
 			EnvClusterKey, len(decoded), ed25519.PrivateKeySize, ed25519.SeedSize)
 	}
+}
+
+// decodeMLDSAClusterKey reads an ML-DSA-65 private key as its 32-byte FIPS 204
+// seed. The certificate's subject key is what says this is an ML-DSA key.
+func decodeMLDSAClusterKey(raw string) (*mldsa.PrivateKey, error) {
+	decoded, err := base64.StdEncoding.DecodeString(raw)
+	if err != nil {
+		return nil, fmt.Errorf("%s is not base64: %w", EnvClusterKey, err)
+	}
+	if len(decoded) != mldsa.PrivateKeySize {
+		return nil, fmt.Errorf("%s is %d bytes, want %d (ML-DSA-65 seed)",
+			EnvClusterKey, len(decoded), mldsa.PrivateKeySize)
+	}
+	key, err := mldsa.NewPrivateKey(mldsa.MLDSA65(), decoded)
+	if err != nil {
+		return nil, fmt.Errorf("%s is not a usable ML-DSA-65 key: %w", EnvClusterKey, err)
+	}
+	return key, nil
 }
 
 // registerWithIdentity registers this instance with its project route and the
