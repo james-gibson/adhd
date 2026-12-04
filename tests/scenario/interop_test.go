@@ -4,7 +4,7 @@
 // child process for each test.  ADHD's smokelink watcher is then pointed at the
 // smoke-alarm's /status endpoint, exercising the full integration path:
 //
-//   mock HTTP service → ocd-smoke-alarm probe → /status → ADHD watcher → JSONL log → report
+//	mock HTTP service → ocd-smoke-alarm probe → /status → ADHD watcher → JSONL log → report
 //
 // If ocd-smoke-alarm changes its /status JSON format these tests will break,
 // which is intentional — they act as a contract check between the two binaries.
@@ -260,7 +260,8 @@ func (a *alarmInstance) stop(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- a.cmd.Wait() }()
 	select {
-	case <-done:
+	case err := <-done:
+		_ = err
 	case <-time.After(5 * time.Second):
 		if t != nil {
 			t.Logf("smoke-alarm did not exit; killing")
