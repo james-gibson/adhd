@@ -157,7 +157,8 @@ func (a *adhdInstance) stop(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- a.cmd.Wait() }()
 	select {
-	case <-done:
+	case err := <-done:
+		_ = err
 	case <-time.After(5 * time.Second):
 		if t != nil {
 			t.Logf("adhd did not exit; killing")

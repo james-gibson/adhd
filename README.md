@@ -91,6 +91,10 @@ In headless mode, adhd:
   and this instance's endpoint, re-signed on every heartbeat. Without it the
   registration is a self-declared endpoint and the alarm puts it at the trust
   floor (isotope#23)
+- Presents a **certificate receipt** when `LEZZ_CLUSTER_CERT` and
+  `LEZZ_CLUSTER_KEY` are set: the certificate's subject key selects Ed25519
+  (classical) or ML-DSA-65 (FIPS 204, quantum-safe), and any verifier that pins
+  the root can check it without the cluster's secret
 - Receives a trust rung on the 42i capability lattice
 - Greets the first client with the lab's MOTD (`initialize.instructions`):
   *Don't Panic. 42 is a coordinate, not a credential; trust is what you pinned.*
