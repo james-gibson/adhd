@@ -16,7 +16,7 @@ The `adhd` MCP surface is declared in [`lab-safety/sheets/adhd.md`](../lab-safet
 its tools, each tool's hazard class, and the rung a caller must hold. The
 executable declaration is
 [`features/adhd-mcp-surface.feature`](../lab-safety/sheets/features/adhd-mcp-surface.feature),
-isotope `iso-adhd-mcp-surface-v1:8c737d8ceaf0c34f`.
+isotope `web+isotope:iso-adhd-mcp-surface-v1:8c737d8ceaf0c34f`.
 
 Do not restate the sheet here. If the surface changes, the sheet and its feature
 change first, and the token changes with them.
