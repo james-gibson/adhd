@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "seed": {
+    "id": "20261104T030046-dfb03b74",
+    "surface": "base",
+    "start": {
+      "real": 42,
+      "imaginary": 0,
+      "rung": 0
+    }
+  },
+  "project": {
+    "name": "adhd",
+    "repo": "james-gibson/adhd"
+  },
+  "auth": {
+    "mode": "external",
+    "ref": "keychain:LEZZ_GITHUB_TOKEN"
+  }
+}
