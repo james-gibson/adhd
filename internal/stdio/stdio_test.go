@@ -350,6 +350,49 @@ func TestAllowedToolsIsEnforced(t *testing.T) {
 	}
 }
 
+// TestAllowedToolsIsWithheldFromToolsList is the other half of the contract:
+// the facade withholds the map as well as the action (#79).
+func TestAllowedToolsIsWithheldFromToolsList(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	target := helperTarget(t, nil)
+	target.AllowedTools = []string{"echo"}
+	m := NewManager(ctx, []Target{target})
+	defer func() { _ = m.Close() }()
+
+	// Start the child through a call that is not tools/list, so the cached set
+	// can only come from the session's startup refresh.
+	if _, err := m.Call(ctx, "fake", "tools/call", map[string]interface{}{"name": "echo", "arguments": map[string]interface{}{"value": "x"}}); err != nil {
+		t.Fatalf("tools/call: %v", err)
+	}
+	states := m.List()
+	if len(states) != 1 {
+		t.Fatalf("List() = %d states, want 1", len(states))
+	}
+	if got, want := strings.Join(states[0].Tools, ","), "echo"; got != want {
+		t.Fatalf("startup tool cache = %q, want %q (#79: allowed_tools must filter the cache)", got, want)
+	}
+
+	result, err := m.Call(ctx, "fake", "tools/list", nil)
+	if err != nil {
+		t.Fatalf("tools/list: %v", err)
+	}
+	raw, _ := json.Marshal(result)
+	if !strings.Contains(string(raw), `"echo"`) {
+		t.Fatalf("tools/list dropped an allowed tool: %s", raw)
+	}
+	for _, excluded := range []string{"upper", "fail"} {
+		if strings.Contains(string(raw), `"`+excluded+`"`) {
+			t.Fatalf("tools/list advertised the excluded tool %q: %s", excluded, raw)
+		}
+	}
+
+	// adhd.stdio.list reads the same cached set, so it cannot disagree.
+	if got, want := strings.Join(m.List()[0].Tools, ","), "echo"; got != want {
+		t.Fatalf("List() tools after tools/list = %q, want %q", got, want)
+	}
+}
+
 func TestServerToClientRequestIsAnswered(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
