@@ -266,6 +266,11 @@ type Server struct {
 	// routePlans caches the resolved chain per target+feature for a tick, so a
 	// planner asking twice does not re-run the challenge walk.
 	routePlans map[string]routePlan
+
+	// rotation is the surface-rotation decision this instance publishes in
+	// adhd.status (#74). It is a policy, not the swap behind it: the default is
+	// "declared" so a still surface is never inferred from silence.
+	rotation config.RotationPolicy
 }
 
 // NewServer creates an MCP server
@@ -281,9 +286,25 @@ func NewServer(cfg config.MCPServerConfig, cluster *lights.Cluster) *Server {
 		clusterPeers:    make(map[string]*clusterPeerInfo),
 		negotiatedPaths: make(map[string][]*NegotiatedPath),
 		routePlans:      make(map[string]routePlan),
+		// Rotation is on unless a process says otherwise; main resolves the
+		// exemptions and replaces this with SetRotationPolicy (#74).
+		rotation: config.RotationPolicy{
+			Enabled:  true,
+			Interval: config.DefaultRotationInterval,
+		},
 		// The public tick needs no coordinator: it is derived from UTC.
 		tickSource: func() uint64 { return PublicTick(time.Now()) },
 	}
+}
+
+// SetRotationPolicy records the rotation decision this instance publishes. The
+// flags (--honeypot, --debug, --rotate) are resolved once in main, so the status
+// reports the exemption the process actually runs under rather than a second
+// reading of the config file (#74).
+func (s *Server) SetRotationPolicy(policy config.RotationPolicy) {
+	s.mu.Lock()
+	s.rotation = policy
+	s.mu.Unlock()
 }
 
 // SetInstanceIdentity wires the rung validation identity for this server.
@@ -1419,6 +1440,15 @@ func (s *Server) handleStatus(capRung int) interface{} {
 	if s.specFidelity != nil {
 		out["spec_fidelity"] = s.specFidelity()
 	}
+
+	s.mu.RLock()
+	rotation := s.rotation
+	s.mu.RUnlock()
+	// The rotation decision belongs in status, not in an inference: a decoy run
+	// whose surface is silently stable is a decoy that has been invalidated
+	// without anyone noticing (#74).
+	out["rotation"] = rotation.Status()
+
 	out["tick"] = PublicTick(time.Now())
 
 	return out

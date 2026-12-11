@@ -23,6 +23,11 @@ func Attach(s *Server, cfg *config.Config) error {
 		return nil
 	}
 
+	// The rotation decision travels with the config, so every server a process
+	// starts — TUI, headless, demo — publishes the same policy (#74). main
+	// resolves the flags once; Attach only records the result.
+	s.SetRotationPolicy(cfg.RotationPolicy())
+
 	if cfg.MCPServer.Gate.Enabled {
 		ring, err := loadOrCreateKeyring(cfg.MCPServer.Gate.KeyFile)
 		if err != nil {

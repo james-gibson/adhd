@@ -23,12 +23,19 @@ type Config struct {
 	// StdioTargets are locally configured stdio MCP servers. They are launched
 	// by adhd on demand and addressed by name; no request can add one.
 	StdioTargets []StdioTarget `yaml:"stdio_targets,omitempty"`
+	// Rotation is the surface-rotation policy (adhd#74). Rotation is the
+	// default; honeypot and debug sessions are exempt and say so in status.
+	Rotation RotationConfig `yaml:"rotation,omitempty"`
 	// DiscoveredClusters carries the MCP-side context of lezz demo clusters
 	// found by `adhd --demo`: their adhd_mcp endpoints and projects. Their alarm
 	// endpoints are expanded into SmokeAlarm, which is the shape the watcher
 	// consumes; the MCP identity has no other representation, so dropping it
 	// silently drops the clusters' adhd.project.<id>.call proxy tools.
 	DiscoveredClusters []DiscoveredCluster `yaml:"discovered_clusters,omitempty"`
+
+	// rotationPolicy is the process-resolved policy, set once by main after the
+	// flags are known. It is not part of the file; see rotation.go.
+	rotationPolicy *RotationPolicy
 }
 
 // DiscoveredCluster is a lezz demo cluster discovered by `adhd --demo`, or
@@ -348,6 +355,15 @@ func (c *Config) applyDefaults() {
 // is an error rather than something skipped quietly: silently dropping one
 // leaves the caller with a tool that does not exist and no reason why.
 func (c *Config) validate() error {
+	// Rotation is tick-based: a generation narrower than one tick cannot be in
+	// phase with a peer, and a negative interval is not a policy at all.
+	if c.Rotation.Interval < 0 {
+		return fmt.Errorf("rotation.interval: must not be negative, got %s", c.Rotation.Interval)
+	}
+	if c.Rotation.Interval > 0 && c.Rotation.Interval < time.Second {
+		return fmt.Errorf("rotation.interval: %s is below the one-second floor", c.Rotation.Interval)
+	}
+
 	seen := make(map[string]bool, len(c.StdioTargets))
 	for i, target := range c.StdioTargets {
 		name := strings.TrimSpace(target.Name)
