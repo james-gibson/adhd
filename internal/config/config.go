@@ -101,7 +101,7 @@ type StdioTarget struct {
 	Env          map[string]string `yaml:"env,omitempty"`
 	InheritEnv   []string          `yaml:"inherit_env,omitempty"`
 	Cwd          string            `yaml:"cwd,omitempty"`
-	AllowedTools []string          `yaml:"allowed_tools,omitempty"` // empty = every tool the server publishes
+	AllowedTools []string          `yaml:"allowed_tools,omitempty"` // empty = every tool; otherwise only these are advertised and callable
 	Timeout      time.Duration     `yaml:"timeout,omitempty"`
 }
 

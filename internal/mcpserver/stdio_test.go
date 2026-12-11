@@ -80,13 +80,24 @@ func TestStdioHelperProcess(t *testing.T) {
 
 func fakeStdioManager(t *testing.T) *stdio.Manager {
 	t.Helper()
-	m := stdio.NewManager(context.Background(), []stdio.Target{{
+	return fakeStdioManagerWith(t, nil)
+}
+
+// fakeStdioManagerWith builds the helper-child manager, letting a test adjust
+// the target (allowed_tools, timeout) before the manager is created.
+func fakeStdioManagerWith(t *testing.T, configure func(*stdio.Target)) *stdio.Manager {
+	t.Helper()
+	target := stdio.Target{
 		Name:    "fake",
 		Command: os.Args[0],
 		Args:    []string{"-test.run=TestStdioHelperProcess"},
 		Env:     map[string]string{"GO_WANT_STDIO_HELPER": "1"},
 		Timeout: 10 * time.Second,
-	}})
+	}
+	if configure != nil {
+		configure(&target)
+	}
+	m := stdio.NewManager(context.Background(), []stdio.Target{target})
 	t.Cleanup(func() { _ = m.Close() })
 	return m
 }
@@ -98,6 +109,13 @@ type stdioServer struct {
 
 func startStdioServer(t *testing.T) *stdioServer {
 	t.Helper()
+	return startStdioServerWith(t, nil)
+}
+
+// startStdioServerWith starts the bridge with a target a test can adjust
+// (allowed_tools, for instance) before the child is spawned.
+func startStdioServerWith(t *testing.T, configure func(*stdio.Target)) *stdioServer {
+	t.Helper()
 	cluster := lights.NewCluster()
 	addr := freeAddr(t)
 	server := NewServer(config.MCPServerConfig{Enabled: true, Addr: addr}, cluster)
@@ -108,7 +126,7 @@ func startStdioServer(t *testing.T) *stdioServer {
 		g.events = append(g.events, securityEvent{level: level, event: event, details: details})
 		g.mu.Unlock()
 	})
-	server.SetStdioManager(fakeStdioManager(t))
+	server.SetStdioManager(fakeStdioManagerWith(t, configure))
 	if err := server.Start(context.Background()); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -208,6 +226,47 @@ func TestStdioBridgeListsAndCallsThroughTheChild(t *testing.T) {
 	}, "")
 	if text := toolText(t, direct); !strings.Contains(text, "echo:direct") {
 		t.Fatalf("namespaced tool call = %s", text)
+	}
+}
+
+func TestStdioAllowedToolsAreWithheldFromTheSurface(t *testing.T) {
+	g := startStdioServerWith(t, func(target *stdio.Target) {
+		target.AllowedTools = []string{"echo"}
+	})
+
+	// The bridge's forwarded tools/list is the map: the excluded tool must be
+	// absent, not advertised-then-refused (#79).
+	listed := g.call(t, "tools/call", map[string]interface{}{
+		"name":      "adhd.stdio.fake.call",
+		"arguments": map[string]interface{}{"method": "tools/list"},
+	}, "")
+	text := toolText(t, listed)
+	if !strings.Contains(text, `"echo"`) {
+		t.Fatalf("bridged tools/list dropped the allowed tool: %s", text)
+	}
+	if strings.Contains(text, `"search"`) {
+		t.Fatalf("bridged tools/list advertised the excluded tool: %s", text)
+	}
+
+	// The namespaced facade agrees with the policy: echo is a tool, search is
+	// not a name a caller can see or call.
+	names := toolNames(t, g.call(t, "tools/list", nil, ""))
+	if !contains(names, "adhd.stdio.fake.echo") {
+		t.Fatalf("allowed tool missing from the surface: %v", names)
+	}
+	for _, name := range names {
+		if strings.HasPrefix(name, "adhd.stdio.fake.") && name != "adhd.stdio.fake.echo" && name != "adhd.stdio.fake.call" {
+			t.Fatalf("excluded tool %q registered: %v", name, names)
+		}
+	}
+
+	// adhd.stdio.list publishes the same withheld set.
+	list := toolText(t, g.call(t, "tools/call", map[string]interface{}{
+		"name":      "adhd.stdio.list",
+		"arguments": map[string]interface{}{},
+	}, ""))
+	if !strings.Contains(list, "adhd.stdio.fake.echo") || strings.Contains(list, "search") {
+		t.Fatalf("adhd.stdio.list disagrees with allowed_tools: %s", list)
 	}
 }
 

@@ -185,6 +185,10 @@ func (m *Manager) Call(ctx context.Context, name, method string, params interfac
 
 	result, err := sess.call(callCtx, method, params)
 	if err == nil && method == "tools/list" {
+		// Withhold the excluded tools from the map, not only from the action: a
+		// listed tool that always refuses invites a call the caller cannot
+		// explain, and a caller reads the list as the surface (#79).
+		result = filterToolList(result, target)
 		sess.cacheTools(result)
 		m.notifyObserver(target.Name, sess.toolSet())
 	}
@@ -440,7 +444,9 @@ func (s *session) refreshTools(ctx context.Context) error {
 }
 
 // cacheTools records the tool names a tools/list answered with, so
-// adhd.stdio.list can publish them without a second round trip.
+// adhd.stdio.list can publish them without a second round trip. A tool outside
+// allowed_tools is not cached: every reader of the cache — the list state, the
+// registrar callback — must see the same withheld surface (#79).
 func (s *session) cacheTools(result interface{}) {
 	raw, err := json.Marshal(result)
 	if err != nil {
@@ -452,9 +458,49 @@ func (s *session) cacheTools(result interface{}) {
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		return
 	}
+	kept := make([]Tool, 0, len(decoded.Tools))
+	for _, tool := range decoded.Tools {
+		if allowed(s.target, tool.Name) {
+			kept = append(kept, tool)
+		}
+	}
 	s.mu.Lock()
-	s.tools = decoded.Tools
+	s.tools = kept
 	s.mu.Unlock()
+}
+
+// filterToolList returns a tools/list result with the tools outside the
+// target's allowed_tools removed. It copies the envelope, so a nextCursor or
+// any other field the server sent survives the filter untouched.
+func filterToolList(result interface{}, target Target) interface{} {
+	if len(target.AllowedTools) == 0 {
+		return result
+	}
+	body, ok := result.(map[string]interface{})
+	if !ok {
+		return result
+	}
+	rawTools, ok := body["tools"].([]interface{})
+	if !ok {
+		return result
+	}
+	kept := make([]interface{}, 0, len(rawTools))
+	for _, raw := range rawTools {
+		tool, ok := raw.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		name, _ := tool["name"].(string)
+		if allowed(target, name) {
+			kept = append(kept, tool)
+		}
+	}
+	filtered := make(map[string]interface{}, len(body))
+	for key, value := range body {
+		filtered[key] = value
+	}
+	filtered["tools"] = kept
+	return filtered
 }
 
 // call sends one request and waits for its response.
