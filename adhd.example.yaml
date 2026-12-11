@@ -41,6 +41,17 @@ health:
 
 smoke_alarm: []
 
+# Surface rotation (adhd#74). Rotation is the intended default: a surface that
+# moves is expensive to map. A decoy and a debug session are the two exemptions —
+# a decoy that rotates is a rumour, and a debug session needs the same surface
+# twice — so --honeypot and --debug force it off and adhd.status says which one
+# ("disabled (honeypot)"). The interval is one rotation generation; one public
+# tick is 5s. The route-preserving swap behind this policy is still landing: the
+# status reports `state: declared`, so a still surface is never inferred.
+rotation:
+  enabled: true
+  interval: 5s
+
 features:
   search_paths:
     - features/adhd/

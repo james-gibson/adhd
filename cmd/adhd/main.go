@@ -36,6 +36,8 @@ var (
 	forceFlag      = flag.Bool("force", false, "advertise/register even if the MCP endpoint is unguarded (non-loopback) — an explicit LAN-discovery override")
 	gateFlag       = flag.Bool("gate", false, "require an inbound capability; an unentitled caller sees an empty facade and files unentitled_tool_call")
 	gateKeyFlag    = flag.String("gate-key", "", "keyring path for the inbound gate (implies --gate; default ~/.config/adhd/gate.key)")
+	rotateFlag     = flag.Bool("rotate", true, "rotate the surface behind a stable address (the default); --honeypot and --debug force it off")
+	honeypotFlag   = flag.Bool("honeypot", false, "run as a decoy: rotation is disabled so the decoy's surface stays put and contact is not a rumour")
 )
 
 // resolveSmokeAlarm picks the smoke-alarm endpoint to register with. The
@@ -84,6 +86,35 @@ func applyGateFlags(cfg *config.Config, enabled bool, keyFile string) {
 			cfg.MCPServer.Gate.KeyFile = filepath.Join(home, ".config", "adhd", "gate.key")
 		}
 	}
+}
+
+// applyRotationFlags resolves the rotation policy once, before any server is
+// built, so the exemption a flag asks for is the one adhd.status reports (#74).
+// An absent --rotate is not an override: a config file that says
+// `rotation.enabled: false` keeps its word unless the operator repeats it on
+// the command line.
+func applyRotationFlags(cfg *config.Config) {
+	var rotate *bool
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "rotate" {
+			value := *rotateFlag
+			rotate = &value
+		}
+	})
+
+	policy := cfg.ResolveRotation().WithOverrides(config.RotationOverrides{
+		Honeypot: *honeypotFlag,
+		Debug:    *debugFlag,
+		Rotate:   rotate,
+	})
+	cfg.SetRotationPolicy(policy)
+
+	if policy.Enabled {
+		slog.Info("rotation policy", "summary", policy.Summary(), "interval", policy.Interval)
+		return
+	}
+	// Say it out loud: a still surface is an exemption, not silence.
+	slog.Info("rotation policy", "summary", policy.Summary(), "reason", policy.Reason)
 }
 
 func main() {
@@ -140,6 +171,7 @@ func main() {
 	}
 
 	applyGateFlags(cfg, *gateFlag, *gateKeyFlag)
+	applyRotationFlags(cfg)
 
 	if cfg.IsNetworkingEnabled() {
 		slog.Info("network integration enabled", "endpoints", len(cfg.SmokeAlarm), "mcp_server", cfg.MCPServer.Enabled)
